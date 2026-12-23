@@ -2,44 +2,44 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
-from ..fingerprint import Fingerprint, _http_request
+from ..fingerprint import Fingerprint
 from ..models import Finding
+from .base import Check, CheckContext, CheckHit
+from .registry import CheckFactory
 
 RULES_PATH = Path(__file__).resolve().parent.parent / "data" / "rules.json"
 
-_REGISTRY: dict[str, Callable[["CheckContext", Fingerprint], "CheckHit | None"]] = {}
+# Backwards-compatible view: rule_id -> Check class (kept in sync by the factory).
+_REGISTRY = CheckFactory._classes
 
 
-def register(rule_id: str):
-    def deco(fn):
-        _REGISTRY[rule_id] = fn
-        return fn
-    return deco
+class RuleLibrary:
+    """Singleton: rules.json is parsed once and shared by every scan."""
 
+    _instances: dict[Path, "RuleLibrary"] = {}
 
-@dataclass
-class CheckHit:
-    evidence: str
-    confidence: float = 0.9
+    def __new__(cls, path: Path | str | None = None) -> "RuleLibrary":
+        p = (Path(path) if path else RULES_PATH).resolve()
+        if p not in cls._instances:
+            inst = super().__new__(cls)
+            with open(p, encoding="utf-8") as fh:
+                inst.data = json.load(fh)
+            cls._instances[p] = inst
+        return cls._instances[p]
 
+    @property
+    def rules(self) -> list[dict]:
+        return self.data["rules"]
 
-@dataclass
-class CheckContext:
-    host: str
-    allow_active_probe: bool = True
-
-    def http_get(self, port: int, path: str, use_tls: bool = False):
-        return _http_request(self.host, port, path, use_tls)
+    @property
+    def severities(self) -> dict:
+        return self.data["severities"]
 
 
 def load_rules(path: Path | str | None = None) -> dict:
-    p = Path(path) if path else RULES_PATH
-    with open(p, encoding="utf-8") as fh:
-        return json.load(fh)
+    return RuleLibrary(path).data
 
 
 def run_checks(host: str, fingerprints: list[Fingerprint],
@@ -50,20 +50,21 @@ def run_checks(host: str, fingerprints: list[Fingerprint],
     rule_map = {r["id"]: r for r in rules["rules"]}
     ctx = CheckContext(host=host, allow_active_probe=allow_active_probe)
 
+    # Factory hands out one Strategy object per rule that has metadata.
+    checks = CheckFactory.create_all(rule_map.keys())
+
     findings: list[Finding] = []
     for fp in fingerprints:
-        for rule_id, fn in _REGISTRY.items():
-            rule = rule_map.get(rule_id)
-            if not rule:
-                continue                      # code added without a rule entry
+        for check in checks:
+            rule = rule_map[check.rule_id]
             try:
-                hit = fn(ctx, fp)
+                hit = check.run(ctx, fp)
             except Exception:                 # a broken check must not kill the scan
                 continue
             if not hit:
                 continue
             findings.append(Finding(
-                rule_id=rule_id,
+                rule_id=check.rule_id,
                 title=rule["title"],
                 severity=rule["severity"],
                 score=float(severity_weight[rule["severity"]]),

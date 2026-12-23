@@ -23,10 +23,26 @@ target ──► scope guard ──► port scan ──► fingerprint ──►
             loopback/RFC1918) + banner)     version, TLS)   + checks)      + volume)    HTML)
 ```
 
+## Design patterns
+
+The rule engine is built on four GoF patterns (details and class diagram in
+[`docs/design-patterns.md`](docs/design-patterns.md)):
+
+| Pattern | Where | Role |
+| --- | --- | --- |
+| Strategy | `checks/base.py` `Check` + 7 subclasses | each vulnerability rule is an interchangeable algorithm |
+| Template Method | `Check.run()` | fixed skeleton: `applies()` then `inspect()` |
+| Factory | `checks/registry.py` `CheckFactory` | builds one strategy per rule id from `rules.json` |
+| Singleton | `checks/engine.py` `RuleLibrary` | rules.json parsed once and shared |
+| Facade | `pipeline.py` `ScanPipeline` | one `run()` hides the whole scan workflow |
+
+Adding a new rule = one new `Check` subclass + one `rules.json` entry; the
+engine code does not change (Open/Closed Principle).
+
 ## Quickstart
 
 ```bash
-git clone https://github.com/sbhshb77/Senior-Capstone-Project.git
+git clone https://github.com/sbhsbh77/Senior-Capstone-Project.git
 cd Senior-Capstone-Project/pyvulscan
 pip install -e ".[dev]"          # jinja2 runtime, pytest for tests
 

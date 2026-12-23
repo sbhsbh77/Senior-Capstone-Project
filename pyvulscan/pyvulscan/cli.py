@@ -5,12 +5,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from .checks import load_rules, run_checks
-from .fingerprint import fingerprint_host
-from .models import ScanReport, now_iso
-from .portscan import DEFAULT_PORTS, scan
+from .pipeline import ScanPipeline
+from .portscan import DEFAULT_PORTS
 from .report import render_html, write_json
-from .scoring import grade, host_score, summarize
 
 
 def parse_ports(raw: str) -> list[int]:
@@ -57,38 +54,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rules", default=None, help="alternative rules.json")
     args = parser.parse_args(argv)
 
-    started = now_iso()
     try:
         ports = parse_ports(args.ports) if args.ports else DEFAULT_PORTS
-        results = scan(args.target, ports=ports, workers=args.workers,
-                       timeout=args.timeout, show_closed=args.show_closed)
+        pipeline = ScanPipeline(
+            args.target, ports, timeout=args.timeout, workers=args.workers,
+            allow_active_probe=not args.no_probe, show_closed=args.show_closed,
+            rules_path=args.rules,
+        )
+        report = pipeline.run()
     except (ValueError, PermissionError) as exc:
         print(f"[error] {exc}", file=sys.stderr)
         return 2
 
     print(f"\nPyVulScan 1.0  target={args.target}  ports={len(ports)}")
-    open_ports = [r for r in results if r.status == "open"]
-    print(f"open: {', '.join(str(r.port) for r in open_ports) or 'none'}")
+    open_ports = [p["port"] for p in report.ports if p.get("status") == "open"]
+    print(f"open: {', '.join(str(p) for p in open_ports) or 'none'}")
 
-    fingerprints = fingerprint_host(args.target, open_ports)
-    rules = load_rules(args.rules)
-    findings = run_checks(args.target, fingerprints, rules, allow_active_probe=not args.no_probe)
-
-    score = host_score(findings)
-    grade_letter = grade(score, findings)
-    report = ScanReport(
-        target=args.target,
-        started_at=started,
-        finished_at=now_iso(),
-        ports=[r.to_dict() for r in results],
-        fingerprints=[fp.to_dict() for fp in fingerprints],
-        findings=findings,
-        score=score,
-        grade=grade_letter,
-        summary=summarize(findings),
-    )
-
-    print_findings(findings, args.target, score, grade_letter)
+    print_findings(report.findings, args.target, report.score, report.grade)
 
     if not args.no_report:
         out_dir = Path("reports")

@@ -108,3 +108,9 @@ flowchart TD
 
 Host score = `min(10, max(severity) + 0.1 * (count(medium+)) )`, so one critical
 outranks a pile of lows but volume still matters.
+
+## 6. Design patterns
+
+See [`design-patterns.md`](design-patterns.md): Strategy (`Check` subclasses),
+Template Method (`Check.run`), Factory (`CheckFactory`), Singleton
+(`RuleLibrary`) and Facade (`ScanPipeline`).
