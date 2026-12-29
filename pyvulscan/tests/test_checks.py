@@ -1,12 +1,11 @@
-from pyvulscan.checks import load_rules, run_checks
-from pyvulscan.checks.engine import _REGISTRY
+from pyvulscan.checks import CheckFactory, load_rules, run_checks
 from pyvulscan.fingerprint import Fingerprint
 
 
 def test_every_rule_has_metadata():
     rules = load_rules()
     ids = {r["id"] for r in rules["rules"]}
-    assert ids == set(_REGISTRY), "registered checks and rules.json drifted apart"
+    assert ids == CheckFactory.rule_ids(), "registered checks and rules.json drifted apart"
     for rule in rules["rules"]:
         assert rule["severity"] in rules["severities"]
         assert rule["remediation"]

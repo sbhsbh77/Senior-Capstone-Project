@@ -25,19 +25,21 @@ target ──► scope guard ──► port scan ──► fingerprint ──►
 
 ## Design patterns
 
-The rule engine is built on four GoF patterns (details and class diagram in
+The scanner combines four GoF patterns with a small Simple Factory/registry
+(details, class diagram and SOLID mapping in
 [`docs/design-patterns.md`](docs/design-patterns.md)):
 
 | Pattern | Where | Role |
 | --- | --- | --- |
 | Strategy | `checks/base.py` `Check` + 7 subclasses | each vulnerability rule is an interchangeable algorithm |
 | Template Method | `Check.run()` | fixed skeleton: `applies()` then `inspect()` |
-| Factory | `checks/registry.py` `CheckFactory` | builds one strategy per rule id from `rules.json` |
-| Singleton | `checks/engine.py` `RuleLibrary` | rules.json parsed once and shared |
+| Simple Factory / registry | `checks/registry.py` `CheckFactory` | maps a rule id to its `Check` subclass and creates strategies (not the GoF Factory Method) |
+| Singleton (per-path cache) | `checks/engine.py` `RuleLibrary` | one `RuleLibrary` per resolved `rules.json` path, so each file is parsed once and shared |
 | Facade | `pipeline.py` `ScanPipeline` | one `run()` hides the whole scan workflow |
 
-Adding a new rule = one new `Check` subclass + one `rules.json` entry; the
-engine code does not change (Open/Closed Principle).
+Adding a new rule = one new `Check` subclass (decorated with
+`@CheckFactory.register` in a module imported by `checks/__init__.py`) plus one
+`rules.json` entry; the engine code does not change (Open/Closed Principle).
 
 ## Quickstart
 
@@ -76,6 +78,9 @@ risk score 8.4/10  grade D
 `--no-probe` skips the two active HTTP probes, `--no-report` prints only,
 `--rules custom.json` swaps the knowledge base.
 
+For a guided one-command demo that starts the weak local target, scans it and
+writes reports, run `python scripts/demo.py`.
+
 ## Rules
 
 | Rule | What it detects | Severity |
@@ -106,11 +111,14 @@ model and the authorization guard. Quick version:
 
 | Module | Responsibility |
 | ------ | -------------- |
+| `pipeline.py` | Facade `ScanPipeline`: runs scan → fingerprint → checks → scoring and returns `ScanReport` |
 | `scope.py` | authorization guard, refuses anything outside the lab |
 | `portscan.py` | TCP connect scan + banner grab, thread pool |
 | `fingerprint.py` | HTTP headers/title, product+version, TLS facts, service class |
-| `checks/engine.py` | rule loading, dispatch, `Finding` construction |
-| `checks/*.py` | one function per rule id, registered by decorator |
+| `checks/base.py` | abstract `Check` (Strategy + Template Method), `CheckContext`, `CheckHit` |
+| `checks/registry.py` | `CheckFactory`: maps `rule_id` to a `Check` subclass and instantiates strategies |
+| `checks/engine.py` | `RuleLibrary` (per-path rules cache), `run_checks()`, `Finding` construction |
+| `checks/service.py`, `checks/web.py`, `checks/tls.py` | seven concrete `Check` strategies, one per rule id |
 | `scoring.py` | severity aggregation, host score, grade |
 | `report.py` | JSON + Jinja2 HTML |
 | `cli.py` | wiring and console output |
@@ -122,9 +130,10 @@ model and the authorization guard. Quick version:
   demo into a scan of somebody else's host.
 * **Stdlib transport.** Raw sockets need root; TCP connect works unprivileged
   in Colab, which is where this was developed.
-* **Rules as data.** Adding a rule means one JSON entry plus one decorated
-  function — measured, reviewable, and easy to extend without touching the
-  engine.
+* **Rules as data, behaviour as strategies.** Adding a rule means one JSON
+  entry plus one new `Check` subclass; `run_checks()` and existing strategies
+  stay untouched, and `Check.run()` supplies the shared precondition-then-
+  inspection flow.
 * **Evidence-carrying findings.** Each finding stores the bytes that triggered
   it (banner line, missing header list, probe response) so a reader can verify
   the claim instead of trusting a score.
@@ -134,7 +143,7 @@ model and the authorization guard. Quick version:
 ## Development
 
 ```bash
-pytest -q            # 17 tests: scope, scan, fingerprints, rules, scoring, report, e2e
+pytest -q            # 27 tests: scope, scan, fingerprints, rules, scoring, report, patterns, e2e
 ```
 
 CI runs the same suite on Python 3.10–3.12 (`.github/workflows/ci.yml`).

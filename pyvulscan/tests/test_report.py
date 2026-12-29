@@ -17,12 +17,12 @@ def test_html_and_json_are_written(tmp_path):
     r = _report(findings)
     html = render_html(r, tmp_path / "r.html")
     js = write_json(r, tmp_path / "r.json")
-    assert "VULN-001" in html.read_text()
-    assert "Plaintext telnet" in html.read_text()
-    assert "\"score\"" in js.read_text()
+    assert "VULN-001" in html.read_text(encoding="utf-8")
+    assert "Plaintext telnet" in html.read_text(encoding="utf-8")
+    assert "\"score\"" in js.read_text(encoding="utf-8")
 
 
 def test_empty_report_still_renders(tmp_path):
     r = _report([])
     html = render_html(r, tmp_path / "empty.html")
-    assert "No findings" in html.read_text()
+    assert "No findings" in html.read_text(encoding="utf-8")

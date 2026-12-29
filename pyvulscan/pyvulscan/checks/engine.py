@@ -1,22 +1,24 @@
 """Rule-driven check engine: rules live in data/rules.json, logic lives in checks/."""
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
 from ..fingerprint import Fingerprint
 from ..models import Finding
-from .base import Check, CheckContext, CheckHit
+from .base import CheckContext
 from .registry import CheckFactory
 
 RULES_PATH = Path(__file__).resolve().parent.parent / "data" / "rules.json"
 
-# Backwards-compatible view: rule_id -> Check class (kept in sync by the factory).
-_REGISTRY = CheckFactory._classes
-
 
 class RuleLibrary:
-    """Singleton: rules.json is parsed once and shared by every scan."""
+    """Per-path Singleton cache: each rules file is parsed once and shared.
+
+    The cached document is private (``_data``).  Properties return deep copies
+    so a caller cannot accidentally mutate rule metadata for later scans.
+    """
 
     _instances: dict[Path, "RuleLibrary"] = {}
 
@@ -25,21 +27,25 @@ class RuleLibrary:
         if p not in cls._instances:
             inst = super().__new__(cls)
             with open(p, encoding="utf-8") as fh:
-                inst.data = json.load(fh)
+                inst._data = json.load(fh)
             cls._instances[p] = inst
         return cls._instances[p]
 
     @property
     def rules(self) -> list[dict]:
-        return self.data["rules"]
+        return copy.deepcopy(self._data["rules"])
 
     @property
     def severities(self) -> dict:
-        return self.data["severities"]
+        return copy.deepcopy(self._data["severities"])
+
+    def snapshot(self) -> dict:
+        """Return a caller-owned copy of the cached rules document."""
+        return copy.deepcopy(self._data)
 
 
 def load_rules(path: Path | str | None = None) -> dict:
-    return RuleLibrary(path).data
+    return RuleLibrary(path).snapshot()
 
 
 def run_checks(host: str, fingerprints: list[Fingerprint],

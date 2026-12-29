@@ -6,7 +6,7 @@ The engine itself never has to change (Open/Closed Principle).
 """
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
 from .base import Check
 
@@ -18,8 +18,16 @@ class CheckFactory:
 
     @classmethod
     def register(cls, check_cls: type[Check]) -> type[Check]:
+        if not isinstance(check_cls, type) or not issubclass(check_cls, Check):
+            raise TypeError("CheckFactory.register() expects a Check subclass")
         if not check_cls.rule_id:
             raise ValueError(f"{check_cls.__name__} is missing a rule_id")
+        if check_cls.rule_id in cls._classes:
+            existing = cls._classes[check_cls.rule_id]
+            raise ValueError(
+                f"Duplicate check registration for rule {check_cls.rule_id!r}: "
+                f"{existing.__name__} and {check_cls.__name__}"
+            )
         cls._classes[check_cls.rule_id] = check_cls
         return check_cls
 
@@ -29,7 +37,12 @@ class CheckFactory:
 
     @classmethod
     def create(cls, rule_id: str) -> Check:
-        return cls._classes[rule_id]()
+        try:
+            return cls._classes[rule_id]()
+        except KeyError as exc:
+            raise ValueError(
+                f"Unknown rule id {rule_id!r}; registered: {sorted(cls._classes)}"
+            ) from exc
 
     @classmethod
     def create_all(cls, rule_ids: Iterable[str] | None = None) -> list[Check]:
